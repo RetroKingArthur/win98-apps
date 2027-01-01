@@ -20,8 +20,16 @@ the few C runtime pieces they share.
     ./build.sh
 
 builds every program; the results are in `build/<folder>/`. `./build.sh camera`
-builds one. Needs `clang`, `python3`, `openssl` and `mingw-w64` (macOS with Homebrew, or
-Ubuntu as in `.github/workflows/build.yml`).
+builds one.
+
+Releases and GitHub's builds use
+
+    ./docker-build.sh
+
+which does the same in a container with exact compiler versions (GCC 16.2, clang 21)
+and needs only Docker. It gives the same files on a Mac, on Linux and on GitHub.
+`./build.sh` alone uses the compilers installed here: `clang`, `python3`, `perl`,
+`openssl`, `zip` and `mingw-w64`; another compiler version gives other files.
 
 ## Licence
 
