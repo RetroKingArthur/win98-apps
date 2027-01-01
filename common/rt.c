@@ -1,7 +1,6 @@
 /* rt.c - the few C runtime pieces the compiler may call, and the console
  * entry point (no C runtime: the programs must run on a bare Windows 98).
- * Laptop Manager, FnKeys, Camera and Setup are linked with it; DevScan has
- * its own copy in the win98-debug repository. */
+ * Every program in this repository is linked with it. */
 #include <windows.h>
 
 void *memcpy(void *d, const void *s, size_t n)
