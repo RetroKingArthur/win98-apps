@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build nettray.exe (Win32, runs on Windows 98) and run the host-side tests.
 # Needs: i686-w64-mingw32-gcc (brew install mingw-w64), clang, python3, openssl.
-# W98WIFI.VXD (the kernel helper the exe loads) is in win98-drivers, network/vxd.
+# W98NET.VXD (the kernel helper the exe loads) is in win98-drivers, network/vxd.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/build}

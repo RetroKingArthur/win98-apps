@@ -11,7 +11,7 @@ enum { SEC_OPEN, SEC_WEP, SEC_WPA2, SEC_WPA2_ENT, SEC_WPA1 };
 
 enum {
     WS_STARTING,
-    WS_NO_HELPER,      /* W98WIFI.VXD could not be loaded */
+    WS_NO_HELPER,      /* W98NET.VXD could not be loaded */
     WS_NO_ADAPTER,      /* no wireless adapter found */
     WS_IDLE,            /* not connected */
     WS_SCANNING,
