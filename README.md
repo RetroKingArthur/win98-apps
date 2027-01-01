@@ -1,4 +1,4 @@
-# win98-apps: programs for Windows 98 SE
+# win98-apps: programs for Windows 98 SE <a href="https://buymeacoffee.com/retrokingarthur"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="32"></a>
 
 Small programs for what Windows 98 SE has no screen for. Unofficial: not made
 or supported by Microsoft.
