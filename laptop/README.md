@@ -12,10 +12,32 @@ The drivers are in win98-drivers (`laptop/`). Building the programs does not
 need them: `drivers/` and `machine/` are copies of the files there, and a
 change to one of these has to be made in both repositories.
 
-For now the programs are built for one laptop model, because `W98KEYS.VXD`
-only passes bytes on and the program has to know what they mean. The plan is a
-driver that answers questions such as "how full is the battery?", and then one
-Laptop Manager for every laptop.
+## How they work with the drivers
+
+| Program | Uses |
+|---|---|
+| FnKeys | `W98KEYS.VXD` for the brightness keys and the brightness; Windows itself for volume and mute |
+| Laptop Manager | `W98CPU.VXD` for speed and temperature; `W98KEYS.VXD` for the battery; Windows itself for hiding card drives |
+
+A program opens the `.VXD`, which makes Windows load it, and asks it. Why these
+are drivers, and why VxDs and not `.SYS`, is in win98-drivers,
+`laptop/README.md`.
+
+## Limitations
+
+- **One build for each laptop model.** `W98KEYS.VXD` only passes bytes on, so the
+  program has to know what they mean on each laptop.
+- **Card drives are found by the name RICOH**, so another maker's reader is not
+  hidden.
+- **Samsung N150:** no FnKeys.
+
+## Ideas, not done yet
+
+- **One Laptop Manager for every laptop**: it asks the driver what it supports and
+  shows only that. This needs `W98KEYS.VXD` version 2, which answers questions
+  such as "how full is the battery?".
+- **Find card readers by the `CardReader` mark** that the readers' INFs in
+  win98-drivers now write, whoever made them.
 
 ## Another laptop
 
