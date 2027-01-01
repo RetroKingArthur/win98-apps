@@ -1,6 +1,6 @@
 /* rt.c - the few C runtime pieces the compiler may call, and the console
  * entry point (no C runtime: the programs must run on a bare Windows 98).
- * Every program in this repository is linked with it. */
+ * Every program here but Network Tray is linked with it. */
 #include <windows.h>
 
 void *memcpy(void *d, const void *s, size_t n)
