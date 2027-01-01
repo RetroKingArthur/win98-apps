@@ -6,6 +6,7 @@ or supported by Microsoft.
 | Folder | Program | Needs |
 |---|---|---|
 | [`camera/`](camera/README.md) | Camera (`CAMERA.EXE`): live picture, pictures and video | any Video for Windows camera |
+| [`devscan/`](devscan/README.md) | DevScan (`DEVSCAN.EXE`): every device Windows knows, and what is wrong with it | nothing |
 
 The programs build without any driver's source. They use what is installed on
 the computer; each folder's README says what that has to be. `common/rt.c` has
