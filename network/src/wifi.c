@@ -1,6 +1,6 @@
 /* wifi.c - Wi-Fi manager running in a worker thread.
  *
- * Talks to the 802.11 miniport (any NDIS 5.1 Wi-Fi driver) through W98WIFI.VXD (transport.h / vxdio.c)
+ * Talks to the 802.11 miniport (any NDIS 5.1 Wi-Fi driver) through W98NET.VXD (transport.h / vxdio.c)
  * and acts as the WPA2-PSK supplicant: EAPOL-Key frames queued by the VxD are
  * fed to wpa.c, replies are sent as raw Ethernet frames and the resulting
  * keys are installed with OID_802_11_ADD_KEY.
@@ -277,196 +277,8 @@ static void classify(wifi_net *n, const unsigned char *ies, DWORD ielen, DWORD p
         n->sec = privacy ? SEC_WEP : SEC_OPEN;
 }
 
-/* ---- driver trace: the ATHW.SYS shim keeps a ring of the driver's recent
- * NDIS calls; it is read through the VxD's PEEK (no NDIS involved), and each
- * line is committed to disk so the log survives a freeze ---- */
-static volatile DWORD trace_addr, trace_slots, drv_base, trace_seen, trace_until, trace_esz = 24;
-
-static const char *drv_addr(DWORD a, char *buf)
-{
-    if (drv_base && a >= drv_base && a < drv_base + 0x190000)
-        wsprintfA(buf, "athw+%05lx", a - drv_base + 0x10000);
-    else
-        wsprintfA(buf, "%08lx", a);
-    return buf;
-}
-
-static void trace_log_entry(const DWORD *e)
-{
-    char x[24], y[24];
-    switch (e[1]) {
-    case 1: wt_log("T %lu tinit  %08lx fn %s ctx %08lx from %s", e[0], e[2], drv_addr(e[3], x), e[4], drv_addr(e[5], y)); break;
-    case 2: wt_log("T %lu tset   %08lx %lu ms from %s", e[0], e[2], e[3], drv_addr(e[5], x)); break;
-    case 3: wt_log("T %lu tcancel %08lx armed %lu ok %lu from %s", e[0], e[2], e[3], e[4], drv_addr(e[5], x)); break;
-    case 4: wt_log("T %lu fire   %08lx fn %s%s", e[0], e[2], drv_addr(e[3], x), e[4] ? "" : " (blocked)"); break;
-    case 5: wt_log("T %lu fire done %s", e[0], drv_addr(e[2], x)); break;
-    case 6: wt_log("T %lu free   %08lx len %lu%s from %s", e[0], e[2], e[3], e[4] ? " KEPT (timer queued)" : "", drv_addr(e[5], x)); break;
-    case 7: wt_log("T %lu alloc  %08lx len %lu st %08lx from %s", e[0], e[2], e[3], e[4], drv_addr(e[5], x)); break;
-    case 8: wt_log("T %lu STATUS %08lx size %lu data %08lx from %s", e[0], e[2], e[3], e[4], drv_addr(e[5], x)); break;
-    case 9: wt_log("T %lu status complete from %s", e[0], drv_addr(e[5], x)); break;
-    case 10: wt_log("T %lu query  %08lx len %lu -> %08lx", e[0], e[2], e[3], e[4]); break;
-    case 11:
-        if (e[4] == 0xFFFFFFFF) wt_log("T %lu set    %08lx len %lu ...", e[0], e[2], e[3]);
-        else wt_log("T %lu set    %08lx len %lu -> %08lx", e[0], e[2], e[3], e[4]);
-        break;
-    case 12: wt_log("T %lu interrupt DPCs: %lu started, %lu finished%s", e[0], e[2], e[3], e[2] != e[3] ? "  <-- one running" : ""); break;
-    case 13: wt_log("T %lu sends: %lu started, %lu finished%s", e[0], e[2], e[3], e[2] != e[3] ? "  <-- one running" : ""); break;
-    case 14: wt_log("T %lu tset on pending timer %08lx: restarted (cancel %lu) from %s", e[0], e[2], e[3], drv_addr(e[5], x)); break;
-    case 15: wt_log("T %lu SLEEP x%lu, %lu us asked%s, from %s, t=%lu..%lu ms", e[0], e[2], e[3],
-                    e[4] ? " (in DPC: spun, capped)" : "", drv_addr(e[5], x), e[6], e[7]); break;
-    case 16: wt_log("T %lu stall x%lu, %lu us asked, from %s, t=%lu..%lu ms (%lu ms real)", e[0], e[2], e[3],
-                    drv_addr(e[5], x), e[6], e[7], e[7] - e[6]); break;
-    case 17: wt_log("T %lu shared mem %lu bytes: %lu ok, %lu FAILED, from %s, t=%lu..%lu", e[0], e[4], e[2], e[3],
-                    drv_addr(e[5], x), e[6], e[7]); break;
-    case 18: wt_log("T %lu shared mem free %lu bytes x%lu from %s", e[0], e[4], e[2], drv_addr(e[5], x)); break;
-    case 19: wt_log("T %lu send complete x%lu, status %08lx, t=%lu..%lu", e[0], e[2], e[4], e[6], e[7]); break;
-    case 20: wt_log("T %lu received x%lu packets, t=%lu..%lu", e[0], e[2], e[6], e[7]); break;
-    case 21: {
-        DWORD k = e[4], et = k & 0xFFFF, proto = (k >> 16) & 0xFF;
-        const char *what = et == 0x0806 ? "ARP" : et == 0x888E ? "EAPOL" : et == 0x0800 ?
-            (proto == 17 ? "IP/UDP" : proto == 1 ? "IP/ICMP" : proto == 6 ? "IP/TCP" : "IP") : "other";
-        wt_log("T %lu %s %s %s x%lu (type %04lx), t=%lu..%lu", e[0], (k >> 31) ? "SENT" : "RECV",
-               (k >> 30) & 1 ? "broadcast" : "unicast ", what, e[2], et, e[6], e[7]);
-        break;
-    }
-    default: wt_log("T %lu ev %lu %08lx %08lx %08lx", e[0], e[1], e[2], e[3], e[4]); break;
-    }
-}
-
-int wifi_debug;                 /* /debug: driver trace, counters, verbose scans */
+int wifi_debug;                 /* /debug: counters, verbose scans */
 static DWORD last_scan_done;
-
-static void trace_start(DWORD ms, DWORD backlog)
-{
-    DWORD hdr[2];
-    if (!wifi_debug || !trace_addr || tr_peek(trace_addr, hdr, 8) != 0)
-        return;
-    trace_seen = hdr[1] > backlog ? hdr[1] - backlog : 0;
-    trace_until = GetTickCount() + ms;
-    wt_log_sync(1);
-    wt_log("driver trace on for %lu s (seq %lu)", ms / 1000, hdr[1]);
-}
-
-/* called by the capture thread every ~20 ms */
-static void trace_poll(void)
-{
-    static DWORD ents[1024];
-    DWORD hdr[2], seq, s;
-    if (!trace_addr || !trace_until)
-        return;
-    if (GetTickCount() > trace_until) {
-        trace_until = 0;
-        wt_log("driver trace off");
-        wt_log_sync(0);
-        return;
-    }
-    if (tr_peek(trace_addr, hdr, 8) != 0 || hdr[0] != 0x45435254) {
-        wt_log("driver trace: cannot read the ring at %08lx", trace_addr);
-        trace_addr = 0;
-        return;
-    }
-    seq = hdr[1];
-    if (seq == trace_seen)
-        return;
-    s = trace_seen + 1;
-    if (seq - trace_seen > trace_slots) {
-        wt_log("driver trace: %lu entries lost", seq - trace_seen - trace_slots);
-        s = seq - trace_slots + 1;
-    }
-    while (s <= seq) {
-        DWORD idx = s % trace_slots, n = seq - s + 1, i, w = trace_esz / 4;
-        if (n > trace_slots - idx) n = trace_slots - idx;
-        if (n > 4096 / trace_esz) n = 4096 / trace_esz;
-        if (tr_peek(trace_addr + 8 + idx * trace_esz, ents, n * trace_esz) != 0)
-            break;
-        for (i = 0; i < n; i++, s++)
-            if (ents[i * w] == s)
-                trace_log_entry(ents + i * w);
-            else
-                wt_log("T %lu (overwritten while reading)", s);
-    }
-    trace_seen = seq;
-}
-
-/* timer statistics from the ATHW.SYS shim (private OID 0xFF980001) */
-static void log_shim_stats(void)
-{
-    DWORD b[44], len = sizeof(b);
-    if (tr_oid_get(req_h, 0xFF980001, b, &len) != 0 || len < 14 * 4 || b[0] != 0x53383957) {
-        wt_log("driver shim stats: not available (old ATHW.SYS?)");
-        return;
-    }
-    if (b[1] >= 2 && len >= 17 * 4 && !trace_addr) {
-        trace_slots = b[15];
-        drv_base = b[16];
-        if (b[1] >= 3 && len >= 18 * 4 && b[17] >= 24 && b[17] <= 64)
-            trace_esz = b[17];
-        trace_addr = b[14];
-        wt_log("driver trace ring at %08lx (%lu slots), ATHW.SYS loaded at %08lx", b[14], b[15], b[16]);
-    }
-    wt_log("driver shim: timers %lu (overflow %lu), inits %lu, re-inits %lu, sets %lu, fires %lu, "
-           "cancel ok %lu late %lu, fires blocked %lu, frees checked %lu deferred %lu",
-           b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12]);
-    if (b[1] >= 3 && len >= 20 * 4)
-        wt_log("driver shim: sleeps capped in DPC %lu, shared-memory allocations failed %lu", b[18], b[19]);
-    if (b[1] >= 4 && len >= 27 * 4)
-        wt_log("driver shim: buffers: shadows in use %lu (exhausted %lu, map full %lu), rx packets converted %lu "
-               "(pended %lu), tx packets converted %lu, tx shadows freed by driver %lu",
-               b[20], b[21], b[22], b[23], b[25], b[24], b[26]);
-}
-
-/* Every 30 s: how much of the CPU the Wi-Fi driver used (shim version 5
- * counts calls and TSC/1024 per handler). Always on: one line per 30 s. */
-/* kilocycles -> ms, using the measured span (span_kc kilocycles took span_ms) */
-static unsigned long kc_ms(DWORD kc, unsigned long span_kc, DWORD span_ms)
-{
-    return span_kc ? (unsigned long)((unsigned __int64)kc * span_ms / span_kc) : 0;
-}
-
-static unsigned __int64 rdtsc64(void)
-{
-    unsigned long lo, hi;
-    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-    return ((unsigned __int64)hi << 32) | lo;
-}
-
-static void log_driver_cpu(void)
-{
-    static DWORD prev[44], have;
-    static unsigned __int64 prev_tsc;
-    static DWORD prev_ms;
-    DWORD b[44], len = sizeof(b), d[44], kc_total, ms, i;
-    unsigned __int64 tsc = rdtsc64();
-    unsigned long span_kc, pct10;
-    if (tr_oid_get(req_h, 0xFF980001, b, &len) != 0 || len < 44 * 4 || b[0] != 0x53383957 || b[1] < 5)
-        return;
-    ms = GetTickCount();
-    if (have) {
-        for (i = 27; i < 44; i++)
-            d[i] = b[i] - prev[i];
-        span_kc = (unsigned long)((tsc - prev_tsc) >> 10);
-        /* ISR + outermost handlers (spin and stall are inside them) */
-        kc_total = d[29] + d[31] + d[33] + d[35] + d[37] + d[43];
-        pct10 = span_kc ? (unsigned long)((unsigned __int64)kc_total * 1000 / span_kc) : 0;
-        wt_log("driver CPU %lu.%lu%% over %lu s: interrupts %lu (ours %lu) %lu ms, DPCs %lu %lu ms, "
-               "timers %lu %lu ms, OIDs %lu %lu ms, sends %lu %lu ms, hang checks %lu %lu ms; "
-               "inside them: spins %lu %lu ms, stalls %lu %lu ms",
-               pct10 / 10, pct10 % 10, (ms - prev_ms) / 1000,
-               d[27], d[28], kc_ms(d[29], span_kc, ms - prev_ms),
-               d[30], kc_ms(d[31], span_kc, ms - prev_ms),
-               d[32], kc_ms(d[33], span_kc, ms - prev_ms),
-               d[34], kc_ms(d[35], span_kc, ms - prev_ms),
-               d[36], kc_ms(d[37], span_kc, ms - prev_ms),
-               d[42], kc_ms(d[43], span_kc, ms - prev_ms),
-               d[38], kc_ms(d[39], span_kc, ms - prev_ms),
-               d[40], kc_ms(d[41], span_kc, ms - prev_ms));
-    }
-    for (i = 0; i < 44; i++)
-        prev[i] = b[i];
-    prev_tsc = tsc;
-    prev_ms = ms;
-    have = 1;
-}
 
 static void do_scan(void)
 {
@@ -490,8 +302,6 @@ static void do_scan(void)
     count = get_le32(buf);
     wt_log("scan: %lu entries, %lu bytes", count, len);
     last_scan_done = GetTickCount();
-    if (wifi_debug || !trace_addr)
-        log_shim_stats();
     for (i = 0; i < count && off + 104 <= len; i++) {
         const unsigned char *e = buf + off;
         DWORD elen = get_le32(e + BSS_LENGTH), slen = get_le32(e + BSS_SSID_LEN);
@@ -726,7 +536,6 @@ static void do_connect(const char *ssid, int sec, const char *secret, int has_se
     unsigned char ssidbuf[36], wep[16];
     const wifi_net *n;
     int weplen = 0;
-    trace_start(120000, 30);
     u32 ielen;
     unsigned char ie[64];
 
@@ -1128,17 +937,16 @@ static DWORD WINAPI capture_thread(LPVOID p)
     (void)p;
     for (;;) {
         int r;
-        trace_poll();
         r = tr_receive(cap_h, on_frame, 0);
         if (r < 0)
             Sleep(200);
         else if (r > 0)
             /* Only WPA handshake frames come this way. Look every 20 ms while
-             * one is under way (or the debug trace runs); otherwise every
+             * one is under way; otherwise every
              * 250 ms, which is plenty for the occasional group-key update:
              * the VxD holds 16 frames. Polling 50 times a second all the
              * time cost CPU for nothing. */
-            Sleep(status.state == WS_CONNECTING || conn.keys_pending || trace_until ? 20 : 250);
+            Sleep(status.state == WS_CONNECTING || conn.keys_pending ? 20 : 250);
     }
     return 0;
 }
@@ -1159,6 +967,7 @@ static void autoconnect(void)
 }
 
 static volatile int transport_ready;
+static volatile int search_done;    /* the Wi-Fi adapter was looked for: others may be opened */
 
 /* ---- which adapter to use: HKCU\Software\NetTray, value "Adapter" = a
  * Class\Net key ("0003"); missing or empty = detect automatically */
@@ -1252,7 +1061,7 @@ static void apply_wired(void)
 static DWORD WINAPI worker_thread(LPVOID p)
 {
     HANDLE ev[2];
-    DWORD last_tick = 0, last_cpu = GetTickCount();
+    DWORD last_tick = 0;
     (void)p;
     start_thread(load_watchdog, "watchdog");
     wt_log("worker: loading transport");
@@ -1269,6 +1078,7 @@ static DWORD WINAPI worker_thread(LPVOID p)
             set_status(WS_NO_ADAPTER, chosen_adapter[0]
                        ? "The chosen Wi-Fi adapter is not working, and no other was found"
                        : "No Wi-Fi adapter found (is the card enabled and its driver installed?)");
+            search_done = 1;        /* the cable works without Wi-Fi */
             return 0;
         }
         EnterCriticalSection(&lock);
@@ -1280,6 +1090,7 @@ static DWORD WINAPI worker_thread(LPVOID p)
     }
     req_h = tr_open(adapter_name);
     cap_h = tr_open(adapter_name);
+    search_done = 1;
     if (!req_h || !cap_h || tr_capture_eapol(cap_h) != 0) {
         set_status(WS_NO_ADAPTER, "Could not open the wireless adapter");
         return 0;
@@ -1360,10 +1171,6 @@ static DWORD WINAPI worker_thread(LPVOID p)
             last_tick = GetTickCount();
             tick();
         }
-        if (wt_log_on() && GetTickCount() - last_cpu >= 30000) {
-            last_cpu = GetTickCount();
-            log_driver_cpu();
-        }
     }
     return 0;
 }
@@ -1406,7 +1213,7 @@ void wifi_set_wired(int on)
 
 int wifi_transport_state(void)
 {
-    return transport_ready;
+    return transport_ready < 0 ? -1 : search_done;
 }
 
 void wifi_scan(void) { post_cmd(CMD_SCAN, 0, 0, 0, 0); }

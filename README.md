@@ -8,7 +8,7 @@ or supported by Microsoft.
 | [`camera/`](camera/README.md) | Camera (`CAMERA.EXE`): live picture, pictures and video | any Video for Windows camera |
 | [`devscan/`](devscan/README.md) | DevScan (`DEVSCAN.EXE`): every device Windows knows, and what is wrong with it | nothing |
 | [`laptop/`](laptop/README.md) | FnKeys (`FNKEYS.EXE`) and Laptop Manager (`LAPMGR.EXE`): Fn keys, processor speed, battery, card drives | `W98KEYS.VXD` and `W98CPU.VXD` from win98-drivers, on the Sony VAIO VPCW11S1E; the Samsung N150 has its own `LAPMGR.EXE` |
-| [`network/`](network/README.md) | Network Tray (`NETTRAY.EXE`): Wi-Fi networks, passwords, and the cable | `W98WIFI.VXD` from win98-drivers, and a Wi-Fi driver that knows Windows XP's 802.11 requests, such as `W98ATH.SYS` |
+| [`network/`](network/README.md) | Network Tray (`NETTRAY.EXE`): Wi-Fi networks, passwords, and the cable | `W98NET.VXD` from win98-drivers, and a Wi-Fi driver that knows Windows XP's 802.11 requests, such as `W98ATH.SYS` |
 | [`bluetooth/`](bluetooth/README.md) | BtTray (`BTTRAY.EXE`): Bluetooth mice and keyboards. Finds devices; pairing has only passed simulated tests | `W98BT.SYS` from win98-drivers |
 
 The programs build without any driver's source. They use what is installed on

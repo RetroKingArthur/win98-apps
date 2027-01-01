@@ -772,86 +772,6 @@ static void register_class(const char *name, WNDPROC proc, HBRUSH bg)
     RegisterClassExA(&wc);
 }
 
-/* NETTRAY.EXE /peek [addr len]... : save resident kernel memory to PEEK.TXT
- * (hex values; without arguments a built-in list of ranges is dumped) */
-static DWORD parse_hex(const char **pc)
-{
-    const char *c = *pc;
-    DWORD v = 0;
-    while (*c == ' ' || *c == '\t')
-        c++;
-    for (;; c++) {
-        int d;
-        if (*c >= '0' && *c <= '9') d = *c - '0';
-        else if ((*c | 32) >= 'a' && (*c | 32) <= 'f') d = (*c | 32) - 'a' + 10;
-        else break;
-        v = (v << 4) | (DWORD)d;
-    }
-    *pc = c;
-    return v;
-}
-
-static void peek_range(HANDLE f, DWORD base, DWORD len)
-{
-    static unsigned char buf[1024];
-    char line[96];
-    DWORD w, off;
-    int n = wsprintfA(line, "== %08lx +%lx\r\n", base, len);
-    WriteFile(f, line, n, &w, 0);
-    for (off = 0; off < len; off += sizeof(buf)) {
-        DWORD chunk = len - off < sizeof(buf) ? len - off : sizeof(buf), j;
-        if (tr_peek(base + off, buf, chunk) != 0) {
-            n = wsprintfA(line, "%08lx: peek failed\r\n", base + off);
-            WriteFile(f, line, n, &w, 0);
-            continue;
-        }
-        for (j = 0; j < chunk; j += 16) {
-            int k;
-            n = wsprintfA(line, "%08lx:", base + off + j);
-            for (k = 0; k < 16 && j + k < chunk; k++)
-                n += wsprintfA(line + n, " %02x", buf[j + k]);
-            line[n++] = '\r'; line[n++] = '\n';
-            WriteFile(f, line, n, &w, 0);
-        }
-    }
-}
-
-static int peek_mode(const char *args)
-{
-    static const DWORD defaults[][2] = {
-        { 0xC0020E00, 0x1400 },     /* the routine KeInsertQueueDpc calls (C0021190) */
-        { 0xC001B800, 0x0800 },     /* NTKERN DPC / timer helpers before C001C020 */
-        { 0xC001C800, 0x0800 },
-    };
-    char path[MAX_PATH];
-    HANDLE f;
-    int i, ranges = 0;
-    GetModuleFileNameA(0, path, MAX_PATH);
-    for (i = lstrlenA(path); i > 0 && path[i - 1] != '\\'; i--)
-        ;
-    lstrcpyA(path + i, "PEEK.TXT");
-    if (tr_load() != 0) {
-        MessageBoxA(0, "W98WIFI.VXD could not be loaded.", APP_NAME, MB_ICONERROR);
-        return 1;
-    }
-    f = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-    if (f == INVALID_HANDLE_VALUE)
-        return 1;
-    for (;;) {
-        DWORD a = parse_hex(&args), l = parse_hex(&args);
-        if (!a)
-            break;
-        peek_range(f, a, l ? l : 0x400);
-        ranges++;
-    }
-    if (!ranges)
-        for (i = 0; i < (int)(sizeof(defaults) / sizeof(defaults[0])); i++)
-            peek_range(f, defaults[i][0], defaults[i][1]);
-    CloseHandle(f);
-    MessageBoxA(0, "Saved PEEK.TXT next to NETTRAY.EXE.", APP_NAME, MB_ICONINFORMATION);
-    return 0;
-}
-
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     MSG msg;
@@ -889,8 +809,6 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         const char *c = GetCommandLineA();
         for (; *c; c++)
         {
-            if (c[0] == '/' && (c[1] | 32) == 'p' && (c[2] | 32) == 'e' && (c[3] | 32) == 'e' && (c[4] | 32) == 'k')
-                return peek_mode(c + 5);
             if (c[0] == '/' && (c[1] | 32) == 'n' && (c[2] | 32) == 'o' && (c[3] | 32) == 'a' && (c[4] | 32) == 'u')
                 wifi_no_autoconnect = 1;
             if (c[0] == '/' && (c[1] | 32) == 'd' && (c[2] | 32) == 'e' && (c[3] | 32) == 'b' && (c[4] | 32) == 'u')
@@ -898,7 +816,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         }
     }
     if (wifi_debug)
-        wt_log("debug logging on (driver trace, 802.11 counters, scan details)");
+        wt_log("debug logging on (802.11 counters, scan details)");
     InitCommonControls();
     ui_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     taskbar_created_msg = RegisterWindowMessageA("TaskbarCreated");
